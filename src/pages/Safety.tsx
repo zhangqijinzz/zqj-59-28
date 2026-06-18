@@ -1,122 +1,49 @@
-import { useState } from "react";
+import { useEffect } from "react";
 import { ArrowLeft, Home, RotateCcw, Shield, Award, ChevronRight } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import StoryCover from "@/components/safety/StoryCover";
 import DialogBubble from "@/components/safety/DialogBubble";
 import ChoiceButtons from "@/components/safety/ChoiceButtons";
-import { STORIES, getStoryById, getStoryNode, StoryNode } from "@/data/mockStories";
+import { STORIES } from "@/data/mockStories";
 import { useUserStore } from "@/stores/useUserStore";
+import { useSafetyStore } from "@/stores/useSafetyStore";
 
 export default function Safety() {
   const navigate = useNavigate();
-  const { safetyBadges, addSafetyBadge, hasBadge, addCoins } = useUserStore();
-  const [currentStoryId, setCurrentStoryId] = useState<string | null>(null);
-  const [currentNodeId, setCurrentNodeId] = useState<string | null>(null);
-  const [displayedText, setDisplayedText] = useState("");
-  const [isTyping, setIsTyping] = useState(false);
-  const [showChoices, setShowChoices] = useState(false);
-  const [history, setHistory] = useState<string[]>([]);
-  const [selectedChoice, setSelectedChoice] = useState<number | null>(null);
-  const [showResult, setShowResult] = useState(false);
-  const [earnedBadge, setEarnedBadge] = useState(false);
+  const { safetyBadges, hasBadge } = useUserStore();
+  const exitStory = useSafetyStore((state) => state.exitStory);
 
-  const currentStory = currentStoryId ? getStoryById(currentStoryId) : null;
-  const currentNode = currentStory && currentNodeId
-    ? getStoryNode(currentStory, currentNodeId)
-    : null;
+  useEffect(() => {
+    return () => {
+      exitStory();
+    };
+  }, [exitStory]);
 
-  const startStory = (storyId: string) => {
-    const story = getStoryById(storyId);
-    if (!story) return;
+  const {
+    currentStoryId,
+    displayedText,
+    isTyping,
+    showChoices,
+    selectedChoice,
+    showResult,
+    earnedBadge,
+    startStory,
+    skipTyping,
+    handleChoose,
+    restartStory,
+    getCurrentStory,
+    getCurrentNode,
+  } = useSafetyStore();
 
-    setCurrentStoryId(storyId);
-    setCurrentNodeId("start");
-    setHistory(["start"]);
-    setShowChoices(false);
-    setSelectedChoice(null);
-    setShowResult(false);
-    setEarnedBadge(false);
-    typeText(story.nodes.find((n) => n.id === "start")?.text || "");
-  };
+  const currentStory = getCurrentStory();
+  const currentNode = getCurrentNode();
 
-  const typeText = (text: string) => {
-    setIsTyping(true);
-    setDisplayedText("");
-    setShowChoices(false);
-    setSelectedChoice(null);
-    setShowResult(false);
+  const isEnding = currentNode?.isEnding;
+  const isGoodEnding = currentNode?.endingType === "good";
 
-    let index = 0;
-    const speed = 45;
-
-    const timer = setInterval(() => {
-      index += 1;
-      if (index >= text.length) {
-        setDisplayedText(text);
-        setIsTyping(false);
-        setShowChoices(true);
-        clearInterval(timer);
-      } else {
-        setDisplayedText(text.substring(0, index));
-      }
-    }, speed);
-  };
-
-  const skipTyping = () => {
-    if (!isTyping || !currentNode) return;
-    setDisplayedText(currentNode.text);
-    setIsTyping(false);
-    setShowChoices(true);
-  };
-
-  const handleChoose = (nextNodeId: string, isCorrect?: boolean) => {
-    if (isTyping) return;
-
-    const choiceIndex = currentNode?.choices?.findIndex((c) => c.nextNodeId === nextNodeId);
-    if (choiceIndex !== undefined) {
-      setSelectedChoice(choiceIndex);
-      setShowResult(true);
-      setShowChoices(false);
-    }
-
-    setTimeout(() => {
-      const nextStory = getStoryById(currentStoryId!);
-      const nextNode = nextStory?.nodes.find((n) => n.id === nextNodeId);
-
-      if (nextNode) {
-        setCurrentNodeId(nextNodeId);
-        setHistory([...history, nextNodeId]);
-        typeText(nextNode.text);
-
-        if (nextNode.isEnding && nextNode.endingType === "good" && currentStory) {
-          if (!hasBadge(currentStory.badge)) {
-            addSafetyBadge(currentStory.badge);
-            addCoins(50);
-            setEarnedBadge(true);
-          }
-        }
-      }
-    }, 1500);
-  };
-
-  const restartStory = () => {
-    if (currentStoryId) {
-      startStory(currentStoryId);
-    }
-  };
-
-  const exitStory = () => {
-    setCurrentStoryId(null);
-    setCurrentNodeId(null);
-    setDisplayedText("");
-    setHistory([]);
-  };
-
-  // 故事列表页
   if (!currentStory) {
     return (
       <div className="container mx-auto px-4 py-6 sm:py-8">
-        {/* 头部 */}
         <div className="flex items-center gap-3 mb-6">
           <button
             onClick={() => navigate("/")}
@@ -136,7 +63,6 @@ export default function Safety() {
           </div>
         </div>
 
-        {/* 介绍卡片 */}
         <div className="bg-gradient-to-r from-sky-500 to-sky-400 rounded-3xl p-6 text-white mb-6 shadow-card">
           <div className="flex items-start gap-4">
             <div className="text-5xl animate-bounce-gentle">🛡️</div>
@@ -150,7 +76,6 @@ export default function Safety() {
           </div>
         </div>
 
-        {/* 故事列表 */}
         <h3 className="font-display text-lg text-gray-700 mb-4 flex items-center gap-2">
           <span>📚</span>
           安全故事
@@ -170,13 +95,8 @@ export default function Safety() {
     );
   }
 
-  // 故事播放页
-  const isEnding = currentNode?.isEnding;
-  const isGoodEnding = currentNode?.endingType === "good";
-
   return (
     <div className="min-h-[calc(100vh-120px)] flex flex-col">
-      {/* 顶部导航 */}
       <div className="bg-white/80 backdrop-blur-md sticky top-16 z-40 py-3 border-b border-gray-100">
         <div className="container mx-auto px-4 flex items-center gap-3">
           <button
@@ -199,13 +119,11 @@ export default function Safety() {
         </div>
       </div>
 
-      {/* 剧情内容区 */}
       <div
         className="flex-1 py-6 cursor-pointer"
         onClick={skipTyping}
       >
         <div className="container mx-auto px-4 max-w-2xl">
-          {/* 场景背景 */}
           <div className="h-40 bg-gradient-to-b from-sky-200 to-sky-100 rounded-3xl mb-6 flex items-center justify-center relative overflow-hidden">
             <div className="absolute bottom-0 left-0 right-0 h-16 bg-field-200 rounded-b-3xl"></div>
             <div className="text-6xl relative z-10 animate-bounce-gentle">
@@ -219,21 +137,18 @@ export default function Safety() {
             </div>
           </div>
 
-          {/* 对话气泡 */}
           {currentNode && (
             <div className="mb-6">
               <DialogBubble node={currentNode} text={displayedText} />
             </div>
           )}
 
-          {/* 点击继续提示 */}
           {isTyping && (
             <div className="text-center text-sm text-gray-400 animate-pulse">
               点击屏幕跳过...
             </div>
           )}
 
-          {/* 结局展示 */}
           {isEnding && !isTyping && showChoices && (
             <div
               className={`p-6 rounded-3xl animate-grow ${
@@ -285,7 +200,6 @@ export default function Safety() {
             </div>
           )}
 
-          {/* 选项按钮 */}
           {currentNode?.choices && showChoices && !isEnding && (
             <ChoiceButtons
               choices={currentNode.choices}
@@ -296,7 +210,6 @@ export default function Safety() {
             />
           )}
 
-          {/* 结局操作按钮 */}
           {isEnding && !isTyping && showChoices && (
             <div className="mt-6 flex gap-3">
               <button

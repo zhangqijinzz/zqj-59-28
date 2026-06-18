@@ -1,5 +1,6 @@
 import { create } from "zustand";
-import { getStoryById, getStoryNode, StoryNode } from "@/data/mockStories";
+import { getStoryById, getStoryNode, StoryNode, Story } from "@/data/mockStories";
+import { useUserStore } from "./useUserStore";
 
 interface SafetyState {
   currentStoryId: string | null;
@@ -7,12 +8,40 @@ interface SafetyState {
   isTyping: boolean;
   displayedText: string;
   history: string[];
+  showChoices: boolean;
+  selectedChoice: number | null;
+  showResult: boolean;
+  earnedBadge: boolean;
   completedStories: string[];
   startStory: (storyId: string) => void;
-  goToNode: (nodeId: string) => void;
-  chooseOption: (nextNodeId: string) => void;
+  skipTyping: () => void;
+  handleChoose: (nextNodeId: string, isCorrect?: boolean) => void;
   restartStory: () => void;
   exitStory: () => void;
+  getCurrentStory: () => Story | null;
+  getCurrentNode: () => StoryNode | null;
+}
+
+let typingTimer: ReturnType<typeof setInterval> | null = null;
+let transitionTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearTypingTimer() {
+  if (typingTimer) {
+    clearInterval(typingTimer);
+    typingTimer = null;
+  }
+}
+
+function clearTransitionTimer() {
+  if (transitionTimer) {
+    clearTimeout(transitionTimer);
+    transitionTimer = null;
+  }
+}
+
+function clearAllTimers() {
+  clearTypingTimer();
+  clearTransitionTimer();
 }
 
 export const useSafetyStore = create<SafetyState>((set, get) => ({
@@ -21,9 +50,29 @@ export const useSafetyStore = create<SafetyState>((set, get) => ({
   isTyping: false,
   displayedText: "",
   history: [],
+  showChoices: false,
+  selectedChoice: null,
+  showResult: false,
+  earnedBadge: false,
   completedStories: [],
 
+  getCurrentStory: () => {
+    const { currentStoryId } = get();
+    if (!currentStoryId) return null;
+    return getStoryById(currentStoryId) || null;
+  },
+
+  getCurrentNode: () => {
+    const { currentStoryId, currentNodeId } = get();
+    if (!currentStoryId || !currentNodeId) return null;
+    const story = getStoryById(currentStoryId);
+    if (!story) return null;
+    return getStoryNode(story, currentNodeId) || null;
+  },
+
   startStory: (storyId) => {
+    clearAllTimers();
+
     const story = getStoryById(storyId);
     if (!story) return;
 
@@ -36,30 +85,82 @@ export const useSafetyStore = create<SafetyState>((set, get) => ({
       history: ["start"],
       isTyping: true,
       displayedText: "",
+      showChoices: false,
+      selectedChoice: null,
+      showResult: false,
+      earnedBadge: false,
     });
 
-    typeText(startNode.text);
+    startTyping(startNode.text);
   },
 
-  goToNode: (nodeId) => {
-    const story = getStoryById(get().currentStoryId!);
-    if (!story) return;
+  skipTyping: () => {
+    const { isTyping, getCurrentNode } = get();
+    if (!isTyping) return;
 
-    const node = getStoryNode(story, nodeId);
-    if (!node) return;
+    const currentNode = getCurrentNode();
+    if (!currentNode) return;
+
+    clearTypingTimer();
 
     set({
-      currentNodeId: nodeId,
-      history: [...get().history, nodeId],
-      isTyping: true,
-      displayedText: "",
+      displayedText: currentNode.text,
+      isTyping: false,
+      showChoices: true,
     });
-
-    typeText(node.text);
   },
 
-  chooseOption: (nextNodeId) => {
-    get().goToNode(nextNodeId);
+  handleChoose: (nextNodeId, isCorrect) => {
+    const { isTyping, getCurrentNode, history, currentStoryId } = get();
+    if (isTyping) return;
+
+    const currentNode = getCurrentNode();
+    if (!currentNode) return;
+
+    const choiceIndex = currentNode.choices?.findIndex(
+      (c) => c.nextNodeId === nextNodeId
+    );
+    if (choiceIndex !== undefined && choiceIndex !== -1) {
+      set({
+        selectedChoice: choiceIndex,
+        showResult: true,
+        showChoices: false,
+      });
+    }
+
+    clearTransitionTimer();
+    transitionTimer = setTimeout(() => {
+      const nextStory = getStoryById(currentStoryId!);
+      const nextNode = nextStory?.nodes.find((n) => n.id === nextNodeId);
+
+      if (nextNode) {
+        set((state) => ({
+          currentNodeId: nextNodeId,
+          history: [...state.history, nextNodeId],
+          isTyping: true,
+          displayedText: "",
+          showChoices: false,
+          selectedChoice: null,
+          showResult: false,
+        }));
+
+        startTyping(nextNode.text);
+
+        if (
+          nextNode.isEnding &&
+          nextNode.endingType === "good" &&
+          currentStoryId
+        ) {
+          const userStore = useUserStore.getState();
+          const story = getStoryById(currentStoryId);
+          if (story && !userStore.hasBadge(story.badge)) {
+            userStore.addSafetyBadge(story.badge);
+            userStore.addCoins(50);
+            set({ earnedBadge: true });
+          }
+        }
+      }
+    }, 1500);
   },
 
   restartStory: () => {
@@ -69,31 +170,42 @@ export const useSafetyStore = create<SafetyState>((set, get) => ({
   },
 
   exitStory: () => {
+    clearAllTimers();
     set({
       currentStoryId: null,
       currentNodeId: null,
       isTyping: false,
       displayedText: "",
       history: [],
+      showChoices: false,
+      selectedChoice: null,
+      showResult: false,
+      earnedBadge: false,
     });
   },
 }));
 
-function typeText(text: string) {
-  let index = 0;
-  const speed = 40;
+function startTyping(text: string) {
+  clearTypingTimer();
 
-  const timer = setInterval(() => {
+  let index = 0;
+  const speed = 45;
+
+  typingTimer = setInterval(() => {
     const state = useSafetyStore.getState();
     if (!state.isTyping) {
-      clearInterval(timer);
+      clearTypingTimer();
       return;
     }
 
     index += 1;
     if (index >= text.length) {
-      useSafetyStore.setState({ displayedText: text, isTyping: false });
-      clearInterval(timer);
+      useSafetyStore.setState({
+        displayedText: text,
+        isTyping: false,
+        showChoices: true,
+      });
+      clearTypingTimer();
     } else {
       useSafetyStore.setState({ displayedText: text.substring(0, index) });
     }
@@ -101,11 +213,5 @@ function typeText(text: string) {
 }
 
 export function getCurrentNode(): StoryNode | null {
-  const state = useSafetyStore.getState();
-  if (!state.currentStoryId || !state.currentNodeId) return null;
-
-  const story = getStoryById(state.currentStoryId);
-  if (!story) return null;
-
-  return getStoryNode(story, state.currentNodeId) || null;
+  return useSafetyStore.getState().getCurrentNode();
 }
